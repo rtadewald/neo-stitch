@@ -456,7 +456,10 @@ def gravar_chave(nome: str, valor: str) -> None:
     os.replace(tmp, ENV)
 
 
+SIPS = shutil.which('sips')   # só existe no macOS; sem ele, o ImageMagick (convert/identify) faz o mesmo
 CHROME = Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
+if not CHROME.exists():   # fora do macOS: o Chrome/Chromium que estiver no PATH
+    CHROME = Path(next(filter(None, map(shutil.which, ('google-chrome', 'chromium', 'chromium-browser'))), CHROME))
 
 
 def captura_velha(d: Path) -> bool:
@@ -491,7 +494,10 @@ def capturar(d: Path, url: str) -> bool:
     if not tmp.exists() or tmp.stat().st_size < 1000:
         tmp.unlink(missing_ok=True)
         return False
-    subprocess.run(['sips', '-Z', '1280', str(tmp)], capture_output=True)   # o cartão tem 720 px: 1280 basta
+    if SIPS:
+        subprocess.run(['sips', '-Z', '1280', str(tmp)], capture_output=True)   # o cartão tem 720 px: 1280 basta
+    else:
+        subprocess.run(['convert', str(tmp), '-resize', '1280x1280>', f'png:{tmp}'], capture_output=True)
     os.replace(tmp, d / 'captura.png')
     return True
 
@@ -526,13 +532,27 @@ def enfileirar(slug: str, id_: str, acao: str) -> None:
 # ---------- arquivos ----------
 
 def miniatura(origem: Path, destino: Path, lado: int = 640) -> None:
-    """JPEG reduzido com o sips do macOS (sem dependências)."""
+    """JPEG reduzido com o sips do macOS (sem dependências); fora do macOS, com o ImageMagick."""
     destino.parent.mkdir(parents=True, exist_ok=True)
+    if not SIPS:
+        subprocess.run(['convert', f'{origem}[0]', '-auto-orient', '-background', 'white', '-flatten', '-resize', f'{lado}x{lado}>',
+                        '-quality', '82', f'jpeg:{destino}'], capture_output=True, check=True)
+        return
     subprocess.run(['sips', '-s', 'format', 'jpeg', '-s', 'formatOptions', '82', '-Z', str(lado), str(origem),
                     '--out', str(destino)], capture_output=True, check=True)
 
 
+def para_png(origem: Path, destino: Path) -> None:
+    """Converte uma imagem para PNG (sips no macOS, ImageMagick fora dele)."""
+    cmd = ['sips', '-s', 'format', 'png', str(origem), '--out', str(destino)] if SIPS else ['convert', f'{origem}[0]', f'png:{destino}']
+    subprocess.run(cmd, capture_output=True, check=True)
+
+
 def medidas(arquivo: Path) -> tuple[int, int] | None:
+    if not SIPS:
+        r = subprocess.run(['identify', '-format', '%w %h', f'{arquivo}[0]'], capture_output=True, text=True)
+        m = re.fullmatch(r'(\d+) (\d+)', r.stdout.strip())
+        return (int(m.group(1)), int(m.group(2))) if m else None
     r = subprocess.run(['sips', '-g', 'pixelWidth', '-g', 'pixelHeight', str(arquivo)], capture_output=True, text=True)
     w = re.search(r'pixelWidth:\s*(\d+)', r.stdout)
     h = re.search(r'pixelHeight:\s*(\d+)', r.stdout)
